@@ -93,6 +93,25 @@ void VideoWait() {
 	Check(wait.ReleaseReason(start + 900s) == "timed out", "progress cannot extend the maximum wait");
 }
 
+void SetVariable(const char* name, const char* value) {
+#if defined(_WIN32)
+	_putenv_s(name, value);
+#else
+	setenv(name, value, 1);
+#endif
+}
+
+void AdmissionSettings() {
+	constexpr const char* Name = "KYTY_ADMISSION_TEST_MB";
+	Check(ManifestAdmission::SettingMiB(Name) == 0, "an unset admission setting keeps the default");
+	SetVariable(Name, "3072");
+	Check(ManifestAdmission::SettingMiB(Name) == 3072 * ManifestAdmission::MiB, "an admission setting is read in MiB");
+	SetVariable(Name, "3072x");
+	Check(ManifestAdmission::SettingMiB(Name) == 0, "an admission setting that is not a whole number keeps the default");
+	SetVariable(Name, "");
+	Check(ManifestAdmission::SettingMiB(Name) == 0, "an empty admission setting keeps the default");
+}
+
 void MemoryAdmission() {
 	constexpr uint64_t GiB = ManifestAdmission::GiB;
 	constexpr size_t   Words = 150'000;
@@ -761,6 +780,7 @@ int main() {
 	ManifestDiscovery();
 	ModuleScheduling();
 	VideoWait();
+	AdmissionSettings();
 	MemoryAdmission();
 	TitleJobsDoNotWaitForStartupJobs();
 	DriverCompilationsCappedWhileTitleRuns();

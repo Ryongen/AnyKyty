@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <ranges>
 #include <thread>
@@ -203,12 +204,24 @@ public:
 		return std::clamp(SafetyFactor * m_learned_bytes / m_learned_words, MinBytesPerWord, MaxBytesPerWord);
 	}
 
+	[[nodiscard]] static uint64_t SettingMiB(const char* name) {
+		const char* value = std::getenv(name);
+		if (value == nullptr || *value == '\0') return 0;
+		char*      end   = nullptr;
+		const auto count = std::strtoull(value, &end, 10);
+		return *end == '\0' ? count * MiB : 0;
+	}
+
 	[[nodiscard]] uint64_t MaxDriverBytes() const {
+		static const uint64_t setting = SettingMiB("KYTY_ADMISSION_JOB_CAP_MB");
+		if (setting != 0) return std::max(MinDriverBytes, setting);
 		const auto cap = m_sample.total != 0 ? m_sample.total / 4 : 16 * GiB;
 		return std::max(MinDriverBytes, std::min(16 * GiB, cap));
 	}
 
 	[[nodiscard]] static uint64_t Reserve(uint64_t total) {
+		static const uint64_t setting = SettingMiB("KYTY_ADMISSION_RESERVE_MB");
+		if (setting != 0) return setting;
 		return total != 0 ? std::clamp(total / 5, 4 * GiB, 12 * GiB) : 4 * GiB;
 	}
 
