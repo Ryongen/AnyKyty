@@ -147,6 +147,22 @@ void MemoryAdmission() {
 	Check(fitting.has_value(), "a lone waiting compilation resumes when its estimate fits");
 	admission.Finish(*fitting);
 
+	constexpr size_t Huge = 400'000'000;
+	admission.Sample(low + 35s, {.total = 32 * GiB, .available = 5 * GiB, .process = 4 * GiB, .busy_cpus = 0.0, .cpus = 32});
+	Check(admission.Estimate(Huge, true) > 5 * GiB, "the estimate of a huge compilation reaches its cap");
+	Check(!admission.Admit(low + 35s, Huge, true, first, low + 35s), "a capped estimate still waits for the lone delay");
+	const auto capped = admission.Admit(low + 66s, Huge, true, first, low + 35s);
+	Check(capped.has_value(), "a lone compilation whose estimate is only its cap runs after 30 s while the lone margin is free");
+	Check(!admission.Admit(low + 66s, Words, true, second, low + 66s), "and nothing joins it");
+	admission.Finish(*capped);
+	admission.Sample(low + 67s, {.total = 32 * GiB, .available = GiB, .process = 4 * GiB, .busy_cpus = 0.0, .cpus = 32});
+	Check(!admission.Admit(low + 98s, Huge, true, first, low + 67s), "a capped estimate does not run without the lone margin");
+	Check(!admission.AdmitForeground(low + 80s, Huge, true, first, low + 67s), "a compilation the title waits for waits for the lone delay too");
+	const auto waited_for = admission.AdmitForeground(low + 98s, Huge, true, first, low + 67s);
+	Check(waited_for.has_value(), "a compilation the title waits for runs alone after 30 s whatever memory is left");
+	Check(!admission.AdmitForeground(low + 98s, Words, true, second, low + 98s), "and nothing joins it");
+	admission.Finish(*waited_for);
+
 	admission.Sample(low + 40s, {.total = 60 * GiB, .available = 30 * GiB, .process = 4 * GiB, .busy_cpus = 0.0, .cpus = 32});
 	Check(admission.Admit(low + 40s, Words, true, second, low + 40s).has_value(), "work resumes when memory comes back");
 	admission.Close();
