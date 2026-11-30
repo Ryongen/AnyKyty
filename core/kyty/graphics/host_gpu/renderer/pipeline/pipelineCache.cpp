@@ -85,6 +85,7 @@ constexpr auto DriverCacheSaveInterval = std::chrono::minutes {1};
 constexpr auto SlowCreation             = std::chrono::seconds {5};
 constexpr auto SlowCreationSaveInterval = std::chrono::seconds {20};
 constexpr auto DriverCacheTimerPeriod   = std::chrono::milliseconds {250};
+constexpr auto WaitEasePeriod           = std::chrono::seconds {1};
 
 uint8_t RemapSourceAlphaFactor(uint8_t factor) {
 	switch (static_cast<Prospero::BlendFactor>(factor)) {
@@ -3850,14 +3851,26 @@ void PipelineCache::QueueSiblingPipeline(const GraphicsPipelineKey&             
 	m_async_available.notify_one();
 }
 
+void PipelineCache::EaseMemoryWhileWaiting(std::unique_lock<std::mutex>& lock) {
+	if (m_render == nullptr || !GuestGpu::IsGpuThread()) return;
+	lock.unlock();
+	m_render->GetBufferCache().PaceGuestMirror();
+	lock.lock();
+}
+
 bool PipelineCache::WaitGraphicsPipeline(std::unique_lock<std::mutex>& lock, const GraphicsPipelineKey& key,
                                          std::optional<std::chrono::steady_clock::time_point> until) {
 	const auto finished = [&] { return m_foreground_compile.Cancelled() || m_async_stopping || !m_async_pending_graphics.contains(key); };
 	if (!until) {
-		m_async_finished.wait(lock, finished);
+		while (!m_async_finished.wait_for(lock, WaitEasePeriod, finished)) EaseMemoryWhileWaiting(lock);
 		return true;
 	}
-	return m_async_finished.wait_until(lock, *until, finished);
+	for (;;) {
+		const auto now = std::chrono::steady_clock::now();
+		if (now >= *until) return finished();
+		if (m_async_finished.wait_until(lock, std::min(*until, now + WaitEasePeriod), finished)) return true;
+		EaseMemoryWhileWaiting(lock);
+	}
 }
 
 void PipelineCache::StopAsyncPipelines() {
@@ -5419,9 +5432,11 @@ PipelineCache::Pipeline* PipelineCache::GetComputePipeline(const ShaderComputeIn
 #endif
 			}
 			if (m_manifest_warm) WantManifestCompute(module.id);
-			m_async_finished.wait(lock, [&] {
+			while (!m_async_finished.wait_for(lock, WaitEasePeriod, [&] {
 				return m_foreground_compile.Cancelled() || m_async_stopping || !m_async_pending_compute.contains(module.id);
-			});
+			})) {
+				EaseMemoryWhileWaiting(lock);
+			}
 		}
 	}
 	auto& pipeline = m_compute_pipelines[module.id];

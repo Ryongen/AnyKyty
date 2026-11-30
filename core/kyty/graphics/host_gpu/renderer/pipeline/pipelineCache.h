@@ -1064,6 +1064,7 @@ private:
 	void StopAsyncPipelines();
 	bool WaitGraphicsPipeline(std::unique_lock<std::mutex>& lock, const GraphicsPipelineKey& key,
 	                          std::optional<std::chrono::steady_clock::time_point> until);
+	void EaseMemoryWhileWaiting(std::unique_lock<std::mutex>& lock);
 	void CreateComputePipelineAhead(const ShaderModule& module);
 #if defined(ANYPS5_KYTY)
 	void RequestComputePipelineAhead(const ShaderModule& module);
