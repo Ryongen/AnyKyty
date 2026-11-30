@@ -2512,6 +2512,7 @@ void RenderExecutor::ExecutePreparedDraw(CommandBuffer& buffer, const DrawCallIn
 		}
 	}
 	buffer.BeginRendering(rendering);
+	pipeline.last_use = PipelineCache::UseClock();
 	vk_buffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.pipeline);
 	m_context.NoteFirstGuestCommand(false);
 	if (mesh_task) {

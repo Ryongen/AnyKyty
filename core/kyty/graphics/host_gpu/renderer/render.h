@@ -895,7 +895,7 @@ private:
 	ThinDispatches& OwnThin();
 	[[nodiscard]] bool TryThinDispatch(CommandBuffer& buffer, const HW::ComputeShaderInfo& cs_regs,
 	                                   const uint32_t (&groups)[3], uint32_t mode, bool async_compute);
-	void LearnThinDispatch(const ShaderComputeInputInfo& input_info, const PipelineCache::Pipeline& pipeline,
+	void LearnThinDispatch(const ShaderComputeInputInfo& input_info, PipelineCache::Pipeline& pipeline,
 	                       const PreparedBindings& bindings, const HW::ComputeShaderInfo& cs_regs, uint32_t mode,
 	                       bool writes, bool indirect_writes);
 	void NoteThinRefused(Thin::Refusal refusal, bool remember);

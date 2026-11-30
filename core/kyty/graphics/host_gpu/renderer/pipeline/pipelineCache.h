@@ -507,6 +507,7 @@ public:
 		bool                    uses_runtime_tables   = false;
 		bool                    stored                = false;
 		bool                    use_noted             = false;
+		uint32_t                last_use              = 0;
 		bool                    native_bindings       = false;
 		bool                    linked_dispatch_noted = false;
 		ManifestFloatModes      float_modes {};
@@ -553,6 +554,8 @@ public:
 #if defined(ANYPS5_KYTY)
 	[[nodiscard]] bool PreparesGraphicsLibraries() const;
 	void SetRenderContext(RenderContext* context) { m_render = context; }
+	[[nodiscard]] static uint32_t UseClock();
+	void LogPipelineUse();
 	enum class AsyncDraw : uint8_t {
 		Off,
 		WritesMemory,
@@ -726,6 +729,7 @@ private:
 		const char* route = nullptr;
 	};
 	ForegroundCompile<ForegroundPipeline> m_foreground_compile;
+	std::chrono::steady_clock::time_point m_use_logged {};
 	std::optional<std::stop_callback<std::function<void()>>> m_cancel_on_stop;
 	bool CompileGraphicsPipeline(Pipeline& pipeline, const GraphicsPipelineKey& key,
 	                             const std::array<const ShaderModule*, 4>& stages);

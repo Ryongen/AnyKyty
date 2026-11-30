@@ -3860,6 +3860,43 @@ bool PipelineCache::WaitGraphicsPipeline(std::unique_lock<std::mutex>& lock, con
 	return m_async_finished.wait_until(lock, *until, finished);
 }
 
+uint32_t PipelineCache::UseClock() {
+	static const auto start = std::chrono::steady_clock::now();
+	return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count()) + 1u;
+}
+
+void PipelineCache::LogPipelineUse() {
+	const auto now = std::chrono::steady_clock::now();
+	if (now - m_use_logged < std::chrono::seconds(60)) return;
+	m_use_logged = now;
+	const auto clock = UseClock();
+	struct Counts {
+		uint64_t live = 0, never = 0, s10 = 0, s60 = 0, s300 = 0;
+	};
+	const auto count = [clock](const auto& map) {
+		Counts counts;
+		for (const auto& [key, pipeline]: map) {
+			if (!pipeline.pipeline) continue;
+			counts.live++;
+			if (pipeline.last_use == 0) {
+				counts.never++;
+				continue;
+			}
+			const auto age = clock - std::min(clock, pipeline.last_use);
+			if (age <= 10) counts.s10++;
+			if (age <= 60) counts.s60++;
+			if (age <= 300) counts.s300++;
+		}
+		return counts;
+	};
+	const auto graphics = count(m_graphics_pipelines);
+	const auto compute  = count(m_compute_pipelines);
+	PipelineCacheLog("[kyty-pipeline-use] graphics live {} used in the last 10 s {} 60 s {} 300 s {} never bound {}; compute live {} "
+	                 "used in the last 10 s {} 60 s {} 300 s {} never bound {}",
+	                 graphics.live, graphics.s10, graphics.s60, graphics.s300, graphics.never, compute.live, compute.s10, compute.s60,
+	                 compute.s300, compute.never);
+}
+
 void PipelineCache::StopAsyncPipelines() {
 	{
 		std::lock_guard lock(m_async_mutex);

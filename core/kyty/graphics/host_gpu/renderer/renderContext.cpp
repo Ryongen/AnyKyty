@@ -1420,6 +1420,7 @@ void RenderContext::PrepareHackMarks() {
 
 void RenderContext::RunGarbageCollector() {
 	m_frame_number++;
+	m_pipeline_cache.LogPipelineUse();
 	m_graphics.AdvanceFrame(static_cast<uint32_t>(m_frame_number));
 	if (m_frame_number % 120 == 0) {
 		m_command_scheduler.TrimCommandPool();
