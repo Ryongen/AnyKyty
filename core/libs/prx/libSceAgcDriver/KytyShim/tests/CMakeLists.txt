@@ -1022,6 +1022,21 @@ if(NOT ANYPS5_KYTY_DLL)
 endif()
 
 if(NOT ANYPS5_KYTY_DLL)
+    target_sources(libSceAgcDriver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/TextureBaseTrim.cpp)
+    add_test_executable(kyty_shim_texture_base_trim_tests ${CMAKE_CURRENT_SOURCE_DIR}/TextureBaseTrimMain.cpp)
+    configure_host_test_executable(kyty_shim_texture_base_trim_tests)
+    target_link_libraries(kyty_shim_texture_base_trim_tests PRIVATE libSceAgcDriver libkernel libc)
+    add_test(NAME kyty_shim_texture_base_trim COMMAND kyty_shim_texture_base_trim_tests)
+    set_tests_properties(kyty_shim_texture_base_trim PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77
+            ENVIRONMENT "KYTY_GPU_PIPELINE=0" PASS_REGULAR_EXPRESSION "kyty_shim_texture_base_trim: ok"
+            FAIL_REGULAR_EXPRESSION "terminate called|FAILED")
+    add_test(NAME kyty_shim_texture_base_trim_off COMMAND kyty_shim_texture_base_trim_tests)
+    set_tests_properties(kyty_shim_texture_base_trim_off PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77
+            ENVIRONMENT "KYTY_GPU_PIPELINE=0;KYTY_TEXTURE_BASE_TRIM=0" PASS_REGULAR_EXPRESSION "kyty_shim_texture_base_trim: ok"
+            FAIL_REGULAR_EXPRESSION "terminate called|FAILED")
+endif()
+
+if(NOT ANYPS5_KYTY_DLL)
     target_sources(libSceAgcDriver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ImageHeapReads.cpp)
     add_test_executable(kyty_shim_image_heap_reads_tests ${CMAKE_CURRENT_SOURCE_DIR}/ImageHeapReadsMain.cpp)
     configure_host_test_executable(kyty_shim_image_heap_reads_tests)

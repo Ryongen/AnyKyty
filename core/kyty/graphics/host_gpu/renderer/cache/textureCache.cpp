@@ -39,6 +39,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -69,6 +70,74 @@ constexpr uint64_t PartialUploadChunk = uint64_t {64} << 20;
 constexpr uint64_t GcDownloadAge = 80;
 constexpr uint64_t GcCriticalAge = 2;
 constexpr uint64_t GcPressuredAge = 8;
+
+[[nodiscard]] bool BaseTrimEnabled() {
+	static const bool enabled = [] {
+		const char* value = std::getenv("KYTY_TEXTURE_BASE_TRIM");
+		if (value == nullptr || *value == 0 || std::string_view(value) == "1") return true;
+		if (std::string_view(value) == "0") return false;
+		EXIT("KYTY_TEXTURE_BASE_TRIM must be 0 or 1, not %s\n", value);
+		return false;
+	}();
+	return enabled;
+}
+
+[[nodiscard]] std::optional<ImageInfo> BaseLevelChain(const ImageInfo& info, uint32_t base) {
+	if (base == 0 || base >= info.resources.levels || info.resources.levels > info.mip_layout.size() ||
+	    info.samples != 1 || !info.IsTiled() || info.IsVolume() || info.IsDepth() || info.HasStencil() ||
+	    info.HasMetadata()) {
+		return std::nullopt;
+	}
+	ImageInfo  chain  = info;
+	const auto extent = info.MipExtent(base);
+	chain.extent           = {extent.width, extent.height, info.extent.depth};
+	chain.resources.levels = info.resources.levels - base;
+	chain.data.size        = 0;
+	chain.UpdateSize();
+	if (chain.data.size == 0 || chain.data.size > info.data.size ||
+	    (chain.TransferLayers() > 1 && chain.tiled_slice_stride != info.tiled_slice_stride)) {
+		return std::nullopt;
+	}
+	for (uint32_t level = 0; level < chain.resources.levels; level++) {
+		const auto& left  = chain.mip_layout[level];
+		const auto& right = info.mip_layout[base + level];
+		if (left.offset != right.offset || left.size != right.size || left.pitch != right.pitch ||
+		    left.height != right.height || left.tail_x != right.tail_x || left.tail_y != right.tail_y ||
+		    left.surface_z != right.surface_z || chain.MipExtent(level) != info.MipExtent(base + level) ||
+		    (level >= chain.first_tail_level) != (base + level >= info.first_tail_level)) {
+			return std::nullopt;
+		}
+	}
+	return chain;
+}
+
+[[nodiscard]] bool ChainLevel(const ImageInfo& full, const ImageInfo& image, uint32_t& level) {
+	if (image.data.address != full.data.address || image.tile_mode != full.tile_mode ||
+	    image.guest_format != full.guest_format || image.pixel_format != full.pixel_format ||
+	    image.type != full.type || image.samples != full.samples ||
+	    image.resources.layers != full.resources.layers || image.HasMetadata() != full.HasMetadata() ||
+	    full.resources.levels > full.mip_layout.size() || image.resources.levels > image.mip_layout.size()) {
+		return false;
+	}
+	for (uint32_t base = 0; base < full.resources.levels; base++) {
+		if (image.extent.width != std::max(full.extent.width >> base, 1u) ||
+		    image.extent.height != std::max(full.extent.height >> base, 1u)) {
+			continue;
+		}
+		if (image.resources.levels != full.resources.levels - base) return false;
+		for (uint32_t i = 0; i < image.resources.levels; i++) {
+			const auto& left  = image.mip_layout[i];
+			const auto& right = full.mip_layout[base + i];
+			if (left.offset != right.offset || left.size != right.size || left.pitch != right.pitch ||
+			    left.height != right.height) {
+				return false;
+			}
+		}
+		level = base;
+		return true;
+	}
+	return false;
+}
 
 void AddWrittenPages(RangeSet& written, uint64_t address, uint64_t size) {
 	const auto first = Common::AlignDown(address, TRACKER_PAGE_SIZE);
@@ -2743,6 +2812,63 @@ void TextureCache::ReleaseStencilCopies(ImageId association) {
 	m_stencil_copies.erase(found);
 }
 
+void TextureCache::TrimToBaseLevel(ImageDesc& desc, std::optional<ImageInfo>& full) {
+	static std::atomic<uint64_t> trimmed {0};
+	static std::atomic<uint64_t> reused {0};
+	static std::atomic<uint64_t> blocked {0};
+	static std::atomic<uint64_t> skipped_bytes {0};
+	const auto base  = desc.view_info.base_level;
+	if (base == 0) return;
+	auto       chain = BaseLevelChain(desc.info, base);
+	const auto range = chain ? chain->data : desc.info.data;
+	bool       gpu_written = false;
+	bool       found       = false;
+	bool       found_gpu   = false;
+	uint32_t   found_base  = 0;
+	ForEachImageInRegion(range.address, range.size, [&](ImageId, Image& image) {
+		const bool written = image.usage.render_target || image.usage.video_out || image.IsGpuModified();
+		uint32_t   level   = 0;
+		if (image.registered && ChainLevel(desc.info, image.info, level) && level <= base) {
+			if (!found || (written && !found_gpu) || (written == found_gpu && level > found_base)) {
+				found      = true;
+				found_gpu  = written;
+				found_base = level;
+			}
+			return;
+		}
+		gpu_written |= written;
+	});
+	if (gpu_written) {
+		blocked.fetch_add(1, std::memory_order_relaxed);
+		return;
+	}
+	auto cut = base;
+	if (found) {
+		cut = found_base;
+		if (cut == 0) return;
+		if (cut != base) chain = BaseLevelChain(desc.info, cut);
+	} else {
+		while (!chain && --cut > 0) chain = BaseLevelChain(desc.info, cut);
+	}
+	if (!chain || cut == 0) return;
+	if (found && cut != base) reused.fetch_add(1, std::memory_order_relaxed);
+	uint64_t dropped = 0;
+	for (uint32_t level = 0; level < cut; level++) {
+		dropped += desc.info.mip_layout[level].size;
+	}
+	skipped_bytes.fetch_add(dropped, std::memory_order_relaxed);
+	if (const auto count = trimmed.fetch_add(1, std::memory_order_relaxed) + 1; (count & 4095u) == 1) {
+		LOGF("[kyty-base-trim] %" PRIu64 " texture lookups served without their unsampled finer levels (%" PRIu64
+		     " by an image cut at a coarser level), %" PRIu64 " kept whole under GPU-written images; %.0f MiB "
+		     "of finer levels left out\n",
+		     count, reused.load(std::memory_order_relaxed), blocked.load(std::memory_order_relaxed),
+		     static_cast<double>(skipped_bytes.load(std::memory_order_relaxed)) / (1024.0 * 1024.0));
+	}
+	full                      = desc.info;
+	desc.info                 = std::move(*chain);
+	desc.view_info.base_level = base - cut;
+}
+
 ImageId TextureCache::FindImageImpl(ImageDesc& desc, bool exact_format, bool speculative,
                                     ImageId* depth_source, const char** refusal) {
 	const auto refuse = [refusal](const char* why) {
@@ -2753,9 +2879,13 @@ ImageId TextureCache::FindImageImpl(ImageDesc& desc, bool exact_format, bool spe
 	EXIT_IF(desc.info.data.Empty());
 	const auto metadata_base_layer = desc.view_info.base_layer;
 
-	ImageId result {};
+	ImageId                  result {};
+	std::optional<ImageInfo> full_chain;
 	{
 		Common::ScopedLock lock {m_lock};
+		if (desc.type == BindingType::Texture && BaseTrimEnabled()) {
+			TrimToBaseLevel(desc, full_chain);
+		}
 		auto& exact = (*m_exact_lookups)[ExactLookupSlot(desc.info)];
 		if (exact.valid && exact.exact_format == exact_format &&
 		    desc.type != BindingType::VideoOut &&
@@ -2862,13 +2992,16 @@ ImageId TextureCache::FindImageImpl(ImageDesc& desc, bool exact_format, bool spe
 			if (!result && desc.heap &&
 			    std::any_of(candidates.begin(), candidates.end(), [&](ImageId id) {
 				    const auto* image = m_slot_images.try_get(id);
+				    uint32_t    level = 0;
 				    return image != nullptr && image->registered &&
 					       image->heap_refs.load(std::memory_order_relaxed) != 0u &&
 					       image->info.data.address == desc.info.data.address &&
 					       image->info.type == desc.info.type &&
 					       image->info.extent != desc.info.extent &&
 					       (image->IsGpuModified() || image->binding.is_target ||
-					        image->binding.shader_write || image->usage.render_target);
+					        image->binding.shader_write || image->usage.render_target) &&
+					       !(BaseTrimEnabled() &&
+					         ChainLevel(full_chain ? *full_chain : desc.info, image->info, level));
 			    })) {
 				return refuse("a GPU-written heap image of another extent holds its address");
 			}

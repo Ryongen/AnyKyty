@@ -15,6 +15,7 @@
 #include "graphics/host_gpu/renderer/image/tiler.h"
 
 #include <algorithm>
+#include <optional>
 #include <array>
 #include <atomic>
 #include <bitset>
@@ -458,6 +459,7 @@ private:
 	[[nodiscard]] ImageId       FindImageImpl(ImageDesc& desc, bool exact_format, bool speculative,
 	                                          ImageId* depth_source = nullptr,
 	                                          const char** refusal = nullptr);
+	void TrimToBaseLevel(ImageDesc& desc, std::optional<ImageInfo>& full) KYTY_REQUIRES(m_lock);
 	[[nodiscard]] static bool   DepthOverlapNeedsRecreate(const ImageInfo& requested,
 	                                                      BindingType binding, const Image& cached);
 	[[nodiscard]] ImageId       ResolveDepthOverlap(const ImageInfo& requested, const ImageDesc& desc,
