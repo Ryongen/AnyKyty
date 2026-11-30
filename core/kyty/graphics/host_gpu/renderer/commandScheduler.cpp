@@ -179,7 +179,8 @@ void CommandScheduler::WriteSnapshot(void* self, std::FILE* file) {
 	const auto ago       = [now](uint64_t then) { return then == 0 || then > now ? 0.0 : static_cast<double>(now - then) / 1e9; };
 	static constexpr const char* RecordStages[] {"waiting for recorded commands", "replaying recorded commands",
 	                                             "waiting for the host copies of a submission", "submitting"};
-	static constexpr const char* SubmitStages[] {"none", "waiting for the queue lock", "in vkQueueSubmit"};
+	static constexpr const char* SubmitStages[] {"none", "waiting for the queue lock", "in vkQueueSubmit",
+	                                                     "waiting for the mirror to queue the sparse binds it waits for"};
 	if (scheduler.m_deferred) {
 		const auto stage = std::min<uint32_t>(scheduler.m_record_stage.load(std::memory_order_acquire), std::size(RecordStages) - 1);
 		std::fprintf(file, "recording thread: %s (tick %" PRIu64 ") for %.3f s\n", RecordStages[stage],
@@ -796,6 +797,8 @@ void CommandScheduler::QueueSubmit(vk::CommandBuffer buffer, SubmitInfo& submit,
 	Common::FrameProfile::Count(Common::FrameProfile::Counter::Submits);
 	auto& graphics = m_graphics;
 	EXIT_IF(graphics.queue == nullptr);
+	EnterSubmit(SubmitStage::WaitGates, tick);
+	submit.PassWaitGates();
 	submit.AddSignal(m_master.Handle(), tick);
 
 	vk::TimelineSemaphoreSubmitInfo timeline_info {};

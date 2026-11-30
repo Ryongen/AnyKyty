@@ -106,12 +106,15 @@ struct StateKeyCache {
 
 struct SubmitInfo {
 	static constexpr uint32_t MaxSemaphores = 3;
+	using WaitGate                          = bool (*)(void* owner, uint64_t value);
 
 	std::array<vk::Semaphore, MaxSemaphores>          wait_semaphores {};
 	std::array<uint64_t, MaxSemaphores>               wait_ticks {};
 	std::array<vk::PipelineStageFlags, MaxSemaphores> wait_stages {};
 	std::array<vk::Semaphore, MaxSemaphores>          signal_semaphores {};
 	std::array<uint64_t, MaxSemaphores>               signal_ticks {};
+	std::array<WaitGate, MaxSemaphores>               wait_gates {};
+	std::array<void*, MaxSemaphores>                  wait_gate_owners {};
 	uint32_t                                          num_wait_semaphores   = 0;
 	uint32_t                                          num_signal_semaphores = 0;
 
@@ -120,7 +123,29 @@ struct SubmitInfo {
 		EXIT_IF(semaphore == nullptr || num_wait_semaphores >= MaxSemaphores);
 		wait_semaphores[num_wait_semaphores] = semaphore;
 		wait_ticks[num_wait_semaphores]      = tick;
+		wait_gates[num_wait_semaphores]       = nullptr;
+		wait_gate_owners[num_wait_semaphores] = nullptr;
 		wait_stages[num_wait_semaphores++]   = stage;
+	}
+
+	void AddGatedWait(vk::Semaphore semaphore, uint64_t tick, WaitGate gate, void* owner) {
+		AddWait(semaphore, tick);
+		wait_gates[num_wait_semaphores - 1]       = gate;
+		wait_gate_owners[num_wait_semaphores - 1] = owner;
+	}
+
+	void PassWaitGates() {
+		uint32_t kept = 0;
+		for (uint32_t index = 0; index < num_wait_semaphores; index++) {
+			if (wait_gates[index] != nullptr && !wait_gates[index](wait_gate_owners[index], wait_ticks[index])) continue;
+			wait_semaphores[kept]  = wait_semaphores[index];
+			wait_ticks[kept]       = wait_ticks[index];
+			wait_stages[kept]      = wait_stages[index];
+			wait_gates[kept]       = nullptr;
+			wait_gate_owners[kept] = nullptr;
+			kept++;
+		}
+		num_wait_semaphores = kept;
 	}
 
 	void AddSignal(vk::Semaphore semaphore, uint64_t tick = 1) {

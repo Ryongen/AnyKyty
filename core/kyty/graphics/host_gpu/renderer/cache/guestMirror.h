@@ -36,6 +36,8 @@ struct GraphicContext;
 struct MirrorWait {
 	vk::Semaphore semaphore = nullptr;
 	uint64_t      value     = 0;
+	bool (*gate)(void* owner, uint64_t value) = nullptr;
+	void* owner                               = nullptr;
 };
 
 class GuestMirror {
@@ -155,6 +157,7 @@ public:
 	void               Flush();
 	void               WaitIdle();
 	void               WaitBound(uint64_t value);
+	bool               WaitQueued(uint64_t value);
 	void               NoteUnboundRead() noexcept { m_unbound_reads.fetch_add(1, std::memory_order_relaxed); }
 	[[nodiscard]] Stats TakeStats();
 	[[nodiscard]] Stats Totals() const;
@@ -261,6 +264,7 @@ private:
 	uint64_t                                 m_outside_blocks = 0;
 	std::atomic<uint64_t>                    m_bind_posted {0};
 	std::atomic<uint64_t>                    m_bind_signaled {0};
+	std::atomic<uint64_t>                    m_bind_queued {0};
 
 	vk::Buffer                         m_buffer    = nullptr;
 	vk::Fence                          m_fence     = nullptr;

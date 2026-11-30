@@ -172,7 +172,7 @@ private:
 	                    const RecordedSubmit& recorded);
 	void QueueSubmit(vk::CommandBuffer buffer, SubmitInfo& submit, uint64_t tick);
 	enum class RecordStage : uint32_t { Commands, Replaying, HostCopies, Submitting };
-	enum class SubmitStage : uint32_t { None, QueueLock, Submit };
+	enum class SubmitStage : uint32_t { None, QueueLock, Submit, WaitGates };
 	void        EnterRecord(RecordStage stage, uint64_t tick) noexcept;
 	void        EnterSubmit(SubmitStage stage, uint64_t tick) noexcept;
 	static void WriteSnapshot(void* self, std::FILE* file);

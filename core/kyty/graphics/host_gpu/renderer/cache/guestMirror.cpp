@@ -626,7 +626,10 @@ GuestMirror::Wait GuestMirror::Submit() {
 		return {};
 	}
 	if (WaitForDedicatedSparseBindsOnHost(m_graphics)) WaitBound(posted);
-	return {m_semaphore, posted};
+	return {.semaphore = m_semaphore,
+	        .value     = posted,
+	        .gate      = [](void* owner, uint64_t value) { return static_cast<GuestMirror*>(owner)->WaitQueued(value); },
+	        .owner     = this};
 }
 
 void GuestMirror::Flush() {
@@ -653,6 +656,15 @@ void GuestMirror::WaitBound(uint64_t value) {
 	m_changed.wait(lock.Native(), [this, value]() KYTY_REQUIRES(m_mutex) {
 		return m_closed.load(std::memory_order_acquire) || m_bind_signaled.load(std::memory_order_acquire) >= value;
 	});
+}
+
+bool GuestMirror::WaitQueued(uint64_t value) {
+	if (m_bind_queued.load(std::memory_order_acquire) >= value) return true;
+	Common::UniqueLock lock(m_mutex);
+	m_changed.wait(lock.Native(), [this, value]() KYTY_REQUIRES(m_mutex) {
+		return m_closed.load(std::memory_order_acquire) || m_bind_queued.load(std::memory_order_acquire) >= value;
+	});
+	return m_bind_queued.load(std::memory_order_acquire) >= value;
 }
 
 void GuestMirror::BinderThread(std::stop_token stop) {
@@ -915,6 +927,13 @@ void GuestMirror::Execute(std::vector<vk::SparseMemoryBind>& binds, const char* 
 			result = m_graphics.sparse_queue.bindSparse(1, &info, m_fence);
 		}
 		const auto called = Now();
+		if (result == vk::Result::eSuccess && signals) {
+			{
+				Common::ScopedLock lock(m_mutex);
+				m_bind_queued.store(signal, std::memory_order_release);
+			}
+			m_changed.notify_all();
+		}
 		Enter(Stage::Fence);
 		if (result == vk::Result::eSuccess) {
 			constexpr uint64_t StallNs = 10'000'000'000ull;

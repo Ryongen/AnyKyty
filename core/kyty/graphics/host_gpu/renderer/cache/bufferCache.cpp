@@ -3396,7 +3396,7 @@ bool BufferCache::DropFreedRange(uint64_t vaddr, uint64_t size) {
 
 void BufferCache::SubmitGuestMirror(SubmitInfo& submit) {
 	const auto wait = m_guest_mirror->Submit();
-	if (wait.semaphore) submit.AddWait(wait.semaphore, wait.value);
+	if (wait.semaphore) submit.AddGatedWait(wait.semaphore, wait.value, wait.gate, wait.owner);
 }
 
 void BufferCache::TickGuestMirror() {
