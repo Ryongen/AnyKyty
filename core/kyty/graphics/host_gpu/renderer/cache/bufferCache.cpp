@@ -2200,7 +2200,7 @@ void BufferCache::PrepareFaultBuffer(bool may_write) {
 	MaterializeWaitLabels(0, UINT64_MAX);
 	m_fault_manager.PrepareFaultBuffer();
 	m_host_view->Publish();
-	m_host_view->NoteReach();
+	m_host_view->NoteReach(m_scheduler.CurrentTick());
 	if (may_write) m_host_view->NoteStore(m_scheduler.CurrentTick());
 	m_guest_stores = m_guest_stores || (may_write && m_host_view->Enabled());
 }
@@ -2223,6 +2223,11 @@ void BufferCache::RequestUnimportedRange(uint64_t vaddr, uint64_t size) {
 	m_host_view->Claim(begin, end - begin);
 	m_host_view->Publish();
 	m_host_view->ForEachGap(begin, end - begin, [this](uint64_t from, uint64_t to) { RequestDeviceRange(from, to - from); });
+}
+
+bool BufferCache::DirectGuestAccessSettled() {
+	const auto settled = [this](uint64_t tick) { return tick == 0 || m_scheduler.IsFree(tick); };
+	return settled(m_host_view->StoreTick()) && (!m_host_view->Enabled() || settled(m_host_view->ReachTick()));
 }
 
 bool BufferCache::HasUnimportedLayout(uint64_t mapping_epoch) const noexcept {
@@ -2316,7 +2321,7 @@ void BufferCache::TakeOrderedCopies(std::vector<vk::BufferCopy>& copies, uint64_
 		RecordMirrorUpload(*m_guest_mirror, native, m_ordered_direct[first].first, regions, &written);
 		first = last;
 	}
-	m_host_view->NoteReach();
+	m_host_view->NoteReach(m_scheduler.CurrentTick());
 	m_host_view->NoteOrderedCopy(ordered);
 	copies.assign(m_ordered_staged.begin(), m_ordered_staged.end());
 	total_size = staged;

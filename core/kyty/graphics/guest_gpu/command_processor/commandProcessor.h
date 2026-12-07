@@ -315,7 +315,9 @@ private:
 	bool     m_occlusion_wait_requested = false;
 #if defined(ANYPS5_KYTY)
 	static bool                         LabelsAroundGpuWrites();
+	static bool                         EarlyLabels();
 	const bool                          m_labels_around_gpu_writes = LabelsAroundGpuWrites();
+	const bool                          m_early_labels             = EarlyLabels();
 #endif
 	bool m_wait_since_operation = false;
 	bool m_acquire_since_operation = true;

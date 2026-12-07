@@ -4085,6 +4085,18 @@ void CommandProcessor::LogLabelSummary() {
 	    static_cast<double>(drain_ns) / 1e6, fmt::join(wait_ms, "/")));
 }
 
+bool CommandProcessor::EarlyLabels() {
+	static const bool enabled = [] {
+		const char*            value = std::getenv("KYTY_EARLY_LABELS");
+		const std::string_view text {value == nullptr ? "" : value};
+		if (!text.empty() && text != "0" && text != "1") {
+			EXIT("invalid KYTY_EARLY_LABELS: %s (0 or 1)\n", value);
+		}
+		return text == "1";
+	}();
+	return enabled;
+}
+
 bool CommandProcessor::LabelsAroundGpuWrites() {
 	static const bool enabled = [] {
 		const char*            value = std::getenv("KYTY_LABELS_AROUND_GPU_WRITES");
@@ -4125,11 +4137,13 @@ void CommandProcessor::ExecuteReleaseMem(uint32_t data_sel, bool interrupt, void
 		auto&          buffers   = m_renderer.GetBufferCache();
 		const bool     deferable = data_sel <= 3 && GuestRange {vaddr, size}.Valid();
 		const bool     gpu_page  = deferable && buffers.IsRegionGpuModified(vaddr, size);
+		bool           early     = false;
 #if defined(ANYPS5_KYTY)
 		const LabelOrder::Facts facts {.deferable = deferable, .gpu_page = gpu_page,
 		                              .around_enabled = m_labels_around_gpu_writes, .clock = data_sel == 3};
 		const auto route = LabelOrder::Current(facts);
-		if (route == LabelOrder::Route::Defer) {
+		early = m_early_labels && deferable && data_sel != 3 && g_deferred_labels.load(std::memory_order_acquire) == 0 && buffers.DirectGuestAccessSettled();
+		if (!early && route == LabelOrder::Route::Defer) {
 #else
 		if (deferable && !gpu_page) {
 #endif
@@ -4165,7 +4179,7 @@ void CommandProcessor::ExecuteReleaseMem(uint32_t data_sel, bool interrupt, void
 			return;
 		}
 #if defined(ANYPS5_KYTY)
-		if (route == LabelOrder::Route::TryGpu) {
+		if (!early && route == LabelOrder::Route::TryGpu) {
 			const uint32_t value32 = static_cast<uint32_t>(data);
 			const void*    payload = data_sel == 1 ? static_cast<const void*>(&value32)
 			                                       : static_cast<const void*>(&data);
@@ -4191,21 +4205,23 @@ void CommandProcessor::ExecuteReleaseMem(uint32_t data_sel, bool interrupt, void
 			}
 		}
 #endif
-		auto&      scheduler = GetScheduler();
-		const auto tick      = scheduler.CurrentTick();
+		if (!early) {
+			auto&      scheduler = GetScheduler();
+			const auto tick      = scheduler.CurrentTick();
 #if defined(ANYPS5_KYTY)
-		const auto started = LabelClockNs();
+			const auto started = LabelClockNs();
 #endif
-		scheduler.Wait(tick);
-		scheduler.WaitPriorityOperations(tick);
+			scheduler.Wait(tick);
+			scheduler.WaitPriorityOperations(tick);
 #if defined(ANYPS5_KYTY)
-		const auto waited = static_cast<uint64_t>(LabelClockNs() - started);
-		g_label_stats.drains.fetch_add(1, std::memory_order_relaxed);
-		g_label_stats.drain_ns.fetch_add(waited, std::memory_order_relaxed);
-		NoteLabelDrain(facts, waited);
-		NoteLabelAddress(vaddr);
-		drained = true;
+			const auto waited = static_cast<uint64_t>(LabelClockNs() - started);
+			g_label_stats.drains.fetch_add(1, std::memory_order_relaxed);
+			g_label_stats.drain_ns.fetch_add(waited, std::memory_order_relaxed);
+			NoteLabelDrain(facts, waited);
+			NoteLabelAddress(vaddr);
+			drained = true;
 #endif
+		}
 	}
 #if defined(ANYPS5_KYTY)
 	if (data_sel != 0 && data_sel != 5 && !drained) {

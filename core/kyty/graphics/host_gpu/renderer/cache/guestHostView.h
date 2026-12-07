@@ -89,8 +89,13 @@ public:
 	void Publish();
 	void Forget(uint64_t vaddr, uint64_t size);
 	void Reap();
-	void NoteReach() noexcept { m_reached = true; }
+	void NoteReach(uint64_t tick) noexcept {
+		m_reached    = true;
+		m_reach_tick = tick;
+	}
 	void NoteStore(uint64_t tick) noexcept { m_store_tick = tick; }
+	[[nodiscard]] uint64_t ReachTick() const noexcept { return m_reach_tick; }
+	[[nodiscard]] uint64_t StoreTick() const noexcept { return m_store_tick; }
 	[[nodiscard]] uint64_t Generation() const noexcept { return m_generation.load(std::memory_order_acquire); }
 	[[nodiscard]] bool     HasHoles() const noexcept { return m_has_holes.load(std::memory_order_acquire); }
 	[[nodiscard]] bool     HasRefreshableHoles() const noexcept { return m_has_refreshable_holes.load(std::memory_order_acquire); }
@@ -235,6 +240,7 @@ private:
 	std::atomic<uint64_t>                m_generation {0};
 	bool                                 m_reached    = false;
 	uint64_t                             m_store_tick = 0;
+	uint64_t                             m_reach_tick = 0;
 	Stats                                m_stats;
 
 	mutable std::mutex    m_mutex;

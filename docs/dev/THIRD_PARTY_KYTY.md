@@ -244,6 +244,7 @@ The table draws are GPU-driven draws of a shader pair's table programs.
 | `KYTY_COMPARE_WRITE_BACK` | `0` or `1`, empty counts as unset, else stops | on | An image readback writes guest memory only where the GPU result differs from the bytes read when the readback was recorded and the guest bytes still hold that read; `0` writes the image's whole footprint, KytyPS5's behaviour. See [below](#details) | compat | all | AnyKyty |
 | `KYTY_EARLY_FLIP` | `0` or `1`, empty counts as unset, else stops | on | Completes a guest flip once its command buffer is submitted, on a thread of its own; `0` is KytyPS5's behaviour. See [below](#details) | perf | all | `499dfc3f39` |
 | `KYTY_LABELS_AROUND_GPU_WRITES` | `0` or `1`, empty counts as unset, else stops | on | Write supported immediate-value `RELEASE_MEM` labels on GPU-written pages through the GPU mirror. With `0`, drain before writing these labels. See [below](#details) | perf | all | AnyKyty |
+| `KYTY_EARLY_LABELS` | `0` or `1`, empty counts as unset, else stops | off | Writes `RELEASE_MEM` memory labels other than clock labels when the execute thread records them, before the host GPU has run the work they follow, while no earlier label write is queued and no host-import work is in flight; KytyPS5 writes labels when it parses the packet. Does not keep the console's label timing | perf | all | AnyKyty |
 
 ### Pipelines and shader store
 

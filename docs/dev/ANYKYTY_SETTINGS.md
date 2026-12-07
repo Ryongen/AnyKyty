@@ -21,6 +21,7 @@ On by default unless the row says otherwise.
 | `KYTY_EARLY_FLIP` | `0`, `1` (default) | Hand flips back to the game as soon as the presentation copy is submitted |
 | `KYTY_SUSPEND_POINT_DEPTH` | 1 to 64, `8` by default | Suspend points the GPU may have in flight; `1` is Kyty's behaviour |
 | `KYTY_LABELS_AROUND_GPU_WRITES` | `0`, `1` (default) | Write supported immediate-value labels on GPU-written pages through the GPU mirror. With `0`, drain before writing these labels |
+| `KYTY_EARLY_LABELS` | `0` (default), `1` | Write `RELEASE_MEM` memory labels other than clock labels when they are recorded, before the GPU has run the work they follow, while no earlier label write is queued and no host-import work is in flight. Faster on titles whose command processor waits on such labels; does not keep the console's label timing |
 | `KYTY_TABLE_DESCRIPTOR_WRITES` | `0`, `1`; default `1` on RADV, `0` on other drivers | Fill a draw's bindless texture tables with descriptor writes instead of descriptor copies, which are slow on RADV. `0` copies them and `1` writes them on any driver |
 | `KYTY_TABLE_RESOLUTIONS` | 1 to 4096, `256` by default | Size of the cache of resolved bindless texture tables. Evicting a table only makes the draws that use it resolve their tables again |
 | `KYTY_DRAW_TEMPLATES`, `KYTY_DRAW_BUFFERS` | `2` and `1` by default; `0` turns off | Kyty's draw templates and grouped draw-buffer copies, on by default in AnyKyty |
