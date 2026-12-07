@@ -1515,6 +1515,31 @@ bool TestWaitRegMemValue(uint64_t value, uint64_t ref, uint64_t mask, uint32_t f
 	return false;
 }
 
+void CommandProcessor::RequestLabelFlush() {
+	if (m_label_write_sequence != 0) {
+		if (m_label_write_recorded.load(std::memory_order_acquire) < m_label_write_sequence) return;
+		m_label_dependency_tick = std::max(m_label_dependency_tick, m_label_write_tick.load(std::memory_order_relaxed));
+		m_label_write_sequence = 0;
+	}
+	const auto tick = m_label_dependency_tick;
+	if (tick == 0) return;
+	auto& scheduler = GetScheduler();
+	if (scheduler.IsFree(tick) && !scheduler.PriorityOperationsPendingThrough(tick)) {
+		m_label_dependency_tick = 0;
+		return;
+	}
+	if (tick == scheduler.CurrentTick() && m_label_flush_tick != tick) {
+		m_label_flush_tick = tick;
+		EmitCallback([this, tick] {
+			KYTY_FRAME_STAGE(Label);
+			if (GetScheduler().CurrentTick() == tick) {
+				Common::FrameProfile::Count(Common::FrameProfile::Counter::LabelSubmitCpuDependency);
+				GetScheduler().Flush();
+			}
+		});
+	}
+}
+
 bool CommandProcessor::WaitForLabelOnCpu(bool write_data) {
 	if (m_label_write_sequence != 0) {
 		if (m_label_write_recorded.load(std::memory_order_acquire) < m_label_write_sequence) {
@@ -2899,9 +2924,9 @@ void CommandProcessor::ProcessPm4(Pm4Execution& execution) {
 		}
 
 		switch (opcode) {
+			case Pm4::IT_REWIND: RequestLabelFlush(); break;
 			case Pm4::IT_MEM_SEMAPHORE:
 			case Pm4::IT_SET_PREDICATION:
-			case Pm4::IT_REWIND:
 			case Pm4::IT_CP_DMA:
 			case Pm4::IT_GET_LOD_STATS:
 				if (!WaitForLabelOnCpu()) return;
@@ -4125,11 +4150,13 @@ void CommandProcessor::ExecuteReleaseMem(uint32_t data_sel, bool interrupt, void
 		auto&          buffers   = m_renderer.GetBufferCache();
 		const bool     deferable = data_sel <= 3 && GuestRange {vaddr, size}.Valid();
 		const bool     gpu_page  = deferable && buffers.IsRegionGpuModified(vaddr, size);
+		bool           early     = false;
 #if defined(ANYPS5_KYTY)
 		const LabelOrder::Facts facts {.deferable = deferable, .gpu_page = gpu_page,
 		                              .around_enabled = m_labels_around_gpu_writes, .clock = data_sel == 3};
 		const auto route = LabelOrder::Current(facts);
-		if (route == LabelOrder::Route::Defer) {
+		early = deferable && g_deferred_labels.load(std::memory_order_acquire) == 0 && buffers.DirectGuestAccessSettled();
+		if (!early && route == LabelOrder::Route::Defer) {
 #else
 		if (deferable && !gpu_page) {
 #endif
@@ -4165,12 +4192,16 @@ void CommandProcessor::ExecuteReleaseMem(uint32_t data_sel, bool interrupt, void
 			return;
 		}
 #if defined(ANYPS5_KYTY)
-		if (route == LabelOrder::Route::TryGpu) {
+		if (!early && route == LabelOrder::Route::TryGpu) {
 			const uint32_t value32 = static_cast<uint32_t>(data);
 			const void*    payload = data_sel == 1 ? static_cast<const void*>(&value32)
 			                                       : static_cast<const void*>(&data);
 			BufferCache::GpuLabelToken token {};
-			if (buffers.WriteGpuLabel(vaddr, payload, size, &token)) {
+			bool written = buffers.WriteGpuLabel(vaddr, payload, size, &token);
+			if (!written && buffers.SettleInFlightReadbacks(vaddr, size)) {
+				written = buffers.WriteGpuLabel(vaddr, payload, size, &token);
+			}
+			if (written) {
 				g_label_stats.gpu_ordered.fetch_add(1, std::memory_order_relaxed);
 				NoteLabelAddress(vaddr);
 				g_deferred_labels.fetch_add(1, std::memory_order_relaxed);
@@ -4191,21 +4222,23 @@ void CommandProcessor::ExecuteReleaseMem(uint32_t data_sel, bool interrupt, void
 			}
 		}
 #endif
-		auto&      scheduler = GetScheduler();
-		const auto tick      = scheduler.CurrentTick();
+		if (!early) {
+			auto&      scheduler = GetScheduler();
+			const auto tick      = scheduler.CurrentTick();
 #if defined(ANYPS5_KYTY)
-		const auto started = LabelClockNs();
+			const auto started = LabelClockNs();
 #endif
-		scheduler.Wait(tick);
-		scheduler.WaitPriorityOperations(tick);
+			scheduler.Wait(tick);
+			scheduler.WaitPriorityOperations(tick);
 #if defined(ANYPS5_KYTY)
-		const auto waited = static_cast<uint64_t>(LabelClockNs() - started);
-		g_label_stats.drains.fetch_add(1, std::memory_order_relaxed);
-		g_label_stats.drain_ns.fetch_add(waited, std::memory_order_relaxed);
-		NoteLabelDrain(facts, waited);
-		NoteLabelAddress(vaddr);
-		drained = true;
+			const auto waited = static_cast<uint64_t>(LabelClockNs() - started);
+			g_label_stats.drains.fetch_add(1, std::memory_order_relaxed);
+			g_label_stats.drain_ns.fetch_add(waited, std::memory_order_relaxed);
+			NoteLabelDrain(facts, waited);
+			NoteLabelAddress(vaddr);
+			drained = true;
 #endif
+		}
 	}
 #if defined(ANYPS5_KYTY)
 	if (data_sel != 0 && data_sel != 5 && !drained) {
